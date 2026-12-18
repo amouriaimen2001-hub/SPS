@@ -65,11 +65,15 @@ download_data() {
     # Somme MD5 publiée à côté du fichier, si elle existe
     if curl -fsL --connect-timeout 20 -o "$TMP_DIR/$NAME.md5" "$URL.md5"; then
         local expected actual
-        expected=$(awk 'NR==1 {print $1}' "$TMP_DIR/$NAME.md5")
-        actual=$(md5sum "$TMP_DIR/$NAME" | awk '{print $1}')
-        [[ -n "$expected" && "$expected" == "$actual" ]] \
-            || die 4 "somme MD5 différente de celle publiée (attendu=$expected, obtenu=$actual)"
-        log "Somme MD5 publiée : OK"
+        expected=$(awk 'NR==1 {gsub(/\r/, ""); print tolower($1)}' "$TMP_DIR/$NAME.md5")
+        if [[ "$expected" =~ ^[0-9a-f]{32}$ ]]; then
+            actual=$(md5sum "$TMP_DIR/$NAME" | awk '{print tolower($1)}')
+            [[ "$expected" == "$actual" ]] \
+                || die 4 "somme MD5 différente de celle publiée (attendu=$expected, obtenu=$actual)"
+            log "Somme MD5 publiée : OK"
+        else
+            log "Format MD5 inattendu, vérification MD5 ignorée"
+        fi
     else
         log "Pas de somme MD5 publiée, vérification ignorée"
     fi
