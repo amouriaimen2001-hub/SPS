@@ -1,0 +1,2 @@
+# Chaque 1er du mois à 03h00 (remplacer /chemin/sps)
+0 3 1 * * cd /chemin/sps && ./run.sh -f
