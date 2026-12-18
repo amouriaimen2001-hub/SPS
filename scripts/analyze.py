@@ -19,7 +19,7 @@ CLASSES = ["pathogenic", "other"]
 def count_table(path):
     """Lit le TSV (gene, class) et compte les variants."""
     counts = {g: {c: 0 for c in CLASSES} for g in GENES}
-    with open(path, newline="") as handle:
+    with open(path, newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             counts[row["gene"]][row["class"]] += 1
     return counts
@@ -44,6 +44,7 @@ def analyze(counts):
 
 
 def plot(results, path):
+    """Génère le diagramme en barres des proportions pathogènes par gène."""
     values = [results["proportions"][g] for g in GENES]
     sizes = [sum(results["counts"][g].values()) for g in GENES]
     labels = [f"{g}\n(n = {n})" for g, n in zip(GENES, sizes)]
@@ -53,7 +54,8 @@ def plot(results, path):
     fig, ax = plt.subplots(figsize=(5, 4.5))
     bars = ax.bar(labels, values, color="#4c72b0")
     ax.bar_label(bars, labels=[f"{v:.1%}" for v in values])
-    ax.set_ylim(0, 1)
+    ax.set_ylim(0, 1.08)
+    ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
     ax.set_ylabel("Proportion de variants pathogènes")
     ax.set_title(
         "ClinVar, cardiomyopathies (GRCh38)\n"
@@ -63,6 +65,7 @@ def plot(results, path):
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -77,7 +80,7 @@ def main():
     except (OSError, KeyError, ValueError) as error:
         sys.exit(f"analyze.py : {error}")
 
-    (outdir / "stats.json").write_text(json.dumps(results, indent=2) + "\n")
+    (outdir / "stats.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     plot(results, outdir / "figure_01.png")
 
 

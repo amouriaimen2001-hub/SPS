@@ -1,5 +1,14 @@
 .venv/
-data/
-results/
-logs/
 __pycache__/
+.pytest_cache/
+data/raw/*
+!data/raw/.gitkeep
+data/clean/*
+!data/clean/.gitkeep
+data/checksums.sha256
+data/download_date.txt
+data/tmp.*/
+results/*
+!results/.gitkeep
+logs/*
+!logs/.gitkeep

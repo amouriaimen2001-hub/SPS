@@ -41,31 +41,34 @@ die() {
 
 check_file() {
     [[ -f "$1" ]] || die 2 "fichier introuvable : $1"
+    [[ -r "$1" ]] || die 2 "fichier illisible : $1"
     [[ -s "$1" ]] || die 2 "fichier vide : $1"
 }
 
 cleanup() {
-    if [[ -n "$TMP_DIR" ]]; then
+    if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
         rm -rf "$TMP_DIR"
     fi
 }
 
 download_data() {
     local raw="$DATA_DIR/raw/$NAME"
-    if [[ -f "$raw" && $FORCE -eq 0 ]]; then
+    if [[ -s "$raw" && $FORCE -eq 0 ]]; then
         log "Fichier déjà présent, pas de téléchargement"
         return
     fi
     log "Téléchargement de $URL"
-    curl -fL --retry 3 -o "$TMP_DIR/$NAME" "$URL" || die 3 "téléchargement impossible"
-    gzip -t "$TMP_DIR/$NAME" || die 4 "archive corrompue"
+    curl -fL --connect-timeout 20 --retry 3 -o "$TMP_DIR/$NAME" "$URL" \
+        || die 3 "téléchargement impossible : $URL"
+    gzip -t "$TMP_DIR/$NAME" || die 4 "archive gzip corrompue"
 
     # Somme MD5 publiée à côté du fichier, si elle existe
-    if curl -fsL -o "$TMP_DIR/$NAME.md5" "$URL.md5"; then
+    if curl -fsL --connect-timeout 20 -o "$TMP_DIR/$NAME.md5" "$URL.md5"; then
         local expected actual
-        expected=$(cut -d ' ' -f 1 "$TMP_DIR/$NAME.md5")
-        actual=$(md5sum "$TMP_DIR/$NAME" | cut -d ' ' -f 1)
-        [[ "$expected" == "$actual" ]] || die 4 "somme MD5 différente de celle publiée"
+        expected=$(awk 'NR==1 {print $1}' "$TMP_DIR/$NAME.md5")
+        actual=$(md5sum "$TMP_DIR/$NAME" | awk '{print $1}')
+        [[ -n "$expected" && "$expected" == "$actual" ]] \
+            || die 4 "somme MD5 différente de celle publiée (attendu=$expected, obtenu=$actual)"
         log "Somme MD5 publiée : OK"
     else
         log "Pas de somme MD5 publiée, vérification ignorée"
@@ -84,7 +87,7 @@ verify_checksum() {
     check_file "$DATA_DIR/raw/$NAME"
     check_file "$DATA_DIR/checksums.sha256"
     (cd "$DATA_DIR" && sha256sum -c --quiet checksums.sha256) \
-        || die 4 "somme de contrôle incorrecte (relancer avec -f)"
+        || die 4 "somme de contrôle SHA-256 incorrecte (relancer avec -f)"
     log "Somme SHA-256 : OK"
 }
 
@@ -118,7 +121,7 @@ filter_variants() {
                     class = "pathogenic"
                 print $(col["AlleleID"]) "\t" gene "\t" class
             }' \
-        | sort -u \
+        | LC_ALL=C sort -u \
         | cut -f 2,3 >> "$out"
 
     [[ $(wc -l < "$out") -gt 1 ]] || die 5 "aucun variant retenu par le filtre"
@@ -126,7 +129,7 @@ filter_variants() {
 
     # Comptage par gène et par classe avec des pipes
     tail -n +2 "$DATA_DIR/clean/variants_cardio.tsv" \
-        | sort \
+        | LC_ALL=C sort \
         | uniq -c \
         | awk 'BEGIN { print "gene\tclass\tcount" } { print $2 "\t" $3 "\t" $1 }' \
         > "$OUT_DIR/counts.tsv"
@@ -135,17 +138,28 @@ filter_variants() {
 setup_env() {
     local venv="$SCRIPT_DIR/.venv"
     if [[ ! -f "$venv/.ready" ]]; then
+        python3 -m venv --help > /dev/null 2>&1 \
+            || die 1 "module python3-venv manquant (installer python3-venv)"
         log "Création de l'environnement Python"
-        python3 -m venv "$venv"
-        "$venv/bin/pip" install --quiet -r "$SCRIPT_DIR/requirements.txt"
+        if ! python3 -m venv "$venv"; then
+            rm -rf "$venv"
+            die 6 "échec de création de l'environnement virtuel .venv"
+        fi
+        if ! "$venv/bin/pip" install --quiet -r "$SCRIPT_DIR/requirements.txt"; then
+            rm -rf "$venv"
+            die 6 "échec d'installation des dépendances Python"
+        fi
         touch "$venv/.ready"
     fi
     PYTHON="$venv/bin/python"
 }
 
 run_analysis() {
+    check_file "$DATA_DIR/clean/variants_cardio.tsv"
     log "Tests automatiques"
-    "$PYTHON" -m pytest -q -p no:cacheprovider "$SCRIPT_DIR/scripts" || die 6 "les tests ont échoué"
+    PYTHONPATH="$SCRIPT_DIR/scripts${PYTHONPATH:+:$PYTHONPATH}" \
+        "$PYTHON" -m pytest -q -p no:cacheprovider "$SCRIPT_DIR/scripts" \
+        || die 6 "les tests ont échoué"
     log "Analyse statistique"
     "$PYTHON" "$SCRIPT_DIR/scripts/analyze.py" \
         --input "$DATA_DIR/clean/variants_cardio.tsv" --outdir "$OUT_DIR" \
@@ -167,10 +181,12 @@ main() {
             d) DATA_DIR="$OPTARG" ;;
             o) OUT_DIR="$OPTARG" ;;
             f) FORCE=1 ;;
-            :) die 1 "l'option -$OPTARG attend un argument" ;;
+            :) usage >&2; die 1 "l'option -$OPTARG attend un argument" ;;
             *) usage >&2; die 1 "option inconnue : -$OPTARG" ;;
         esac
     done
+    shift $((OPTIND - 1))
+    [[ $# -eq 0 ]] || { usage >&2; die 1 "arguments inattendus : $*"; }
 
     mkdir -p "$DATA_DIR/raw" "$DATA_DIR/clean" "$OUT_DIR/archive" "$SCRIPT_DIR/logs"
     LOG_FILE="$SCRIPT_DIR/logs/run_$(date '+%Y-%m-%d_%H-%M-%S').log"
